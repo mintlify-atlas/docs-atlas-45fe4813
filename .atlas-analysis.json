@@ -1,0 +1,81 @@
+{
+  "projectType": "saas",
+  "projectName": "Mi Tienda — Payment Checkout App",
+  "projectDescription": "A full-stack payment checkout application that lets users select products, enter delivery and credit card details, and receive real-time payment results via the Wompi payment gateway.",
+  "theme": "almond",
+  "primaryColor": "#fbc926",
+  "lightColor": "#8c73fa",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": ["introduction", "quickstart"]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/checkout-flow",
+              "features/payment-tokenization",
+              "features/product-catalog",
+              "features/transaction-status"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/backend-env",
+              "configuration/frontend-env"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/backend",
+              "architecture/frontend",
+              "architecture/database"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/overview",
+              "api/products",
+              "api/payments",
+              "api/transactions",
+              "api/deliveries"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "4-step checkout flow: product selection → payment form → summary → result",
+    "Wompi payment gateway integration with client-side card tokenization",
+    "Real-time transaction status polling (up to 12 attempts, 2.5s interval)",
+    "Clean Architecture backend with NestJS, TypeORM, and PostgreSQL",
+    "React 19 SPA with Redux Toolkit state management and localStorage persistence",
+    "Luhn algorithm card validation and real-time Visa/Mastercard brand detection",
+    "Automatic product seeding on backend startup",
+    "~99% test coverage across 125 unit tests in 20 suites"
+  ],
+  "publicApiSurface": [
+    "GET /api/products",
+    "GET /api/products/:id",
+    "GET /api/payments/acceptance-token",
+    "POST /api/transactions",
+    "GET /api/transactions/:id",
+    "GET /api/transactions/:id/status",
+    "GET /api/deliveries/transaction/:transactionId"
+  ]
+}
