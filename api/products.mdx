@@ -1,0 +1,149 @@
+---
+title: "Products"
+description: "REST endpoints for listing and retrieving products"
+---
+
+## GET /api/products
+
+Returns all products in the catalog.
+
+```bash
+curl http://localhost:3001/api/products
+```
+
+### Response
+
+<ResponseField name="success" type="boolean" required>
+  Always `true` on a successful response.
+</ResponseField>
+
+<ResponseField name="data" type="object[]" required>
+  Array of product objects.
+  <Expandable title="properties">
+    <ResponseField name="id" type="string" required>
+      UUID of the product.
+    </ResponseField>
+    <ResponseField name="name" type="string" required>
+      Product display name.
+    </ResponseField>
+    <ResponseField name="description" type="string">
+      Product description. May be `null`.
+    </ResponseField>
+    <ResponseField name="priceInCents" type="number" required>
+      Price in Colombian peso cents. Divide by 100 to get the COP value.
+    </ResponseField>
+    <ResponseField name="formattedPrice" type="string" required>
+      Pre-formatted COP price string for display (e.g. `"$150.000"`).
+    </ResponseField>
+    <ResponseField name="imageUrl" type="string">
+      URL of the product image. May be `null`.
+    </ResponseField>
+    <ResponseField name="stockUnits" type="number" required>
+      Number of units currently available.
+    </ResponseField>
+    <ResponseField name="hasStock" type="boolean" required>
+      `true` when `stockUnits` is greater than zero.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Example response**
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "Audífonos Bluetooth Pro",
+      "description": "Audífonos inalámbricos con cancelación de ruido activa",
+      "priceInCents": 15000000,
+      "formattedPrice": "$150.000",
+      "imageUrl": "https://example.com/audifonos.jpg",
+      "stockUnits": 10,
+      "hasStock": true
+    }
+  ]
+}
+```
+
+---
+
+## GET /api/products/:id
+
+Returns a single product by its UUID.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the product to retrieve.
+</ParamField>
+
+```bash
+curl http://localhost:3001/api/products/550e8400-e29b-41d4-a716-446655440000
+```
+
+### Response
+
+**200 — product found**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  A single product object with the same fields as the list endpoint.
+  <Expandable title="properties">
+    <ResponseField name="id" type="string" required>
+      UUID of the product.
+    </ResponseField>
+    <ResponseField name="name" type="string" required>
+      Product display name.
+    </ResponseField>
+    <ResponseField name="description" type="string">
+      Product description. May be `null`.
+    </ResponseField>
+    <ResponseField name="priceInCents" type="number" required>
+      Price in Colombian peso cents.
+    </ResponseField>
+    <ResponseField name="formattedPrice" type="string" required>
+      Pre-formatted COP price string for display.
+    </ResponseField>
+    <ResponseField name="imageUrl" type="string">
+      URL of the product image. May be `null`.
+    </ResponseField>
+    <ResponseField name="stockUnits" type="number" required>
+      Number of units currently available.
+    </ResponseField>
+    <ResponseField name="hasStock" type="boolean" required>
+      `true` when `stockUnits` is greater than zero.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**404 — product not found**
+
+```json
+{
+  "success": false,
+  "message": "Product not found"
+}
+```
+
+**Example response**
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Audífonos Bluetooth Pro",
+    "description": "Audífonos inalámbricos con cancelación de ruido activa",
+    "priceInCents": 15000000,
+    "formattedPrice": "$150.000",
+    "imageUrl": "https://example.com/audifonos.jpg",
+    "stockUnits": 10,
+    "hasStock": true
+  }
+}
+```

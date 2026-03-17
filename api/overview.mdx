@@ -1,0 +1,93 @@
+---
+title: "API overview"
+description: "Base URL, request/response format, and error handling for the Mi Tienda REST API"
+---
+
+## Base URL
+
+The API runs on port `3001` by default, configurable via the `PORT` environment variable.
+
+| Environment | Base URL |
+|-------------|----------|
+| Development | `http://localhost:3001/api` |
+
+<Tip>
+Interactive API documentation is available via Swagger UI at `http://localhost:3001/api/docs` when the server is running.
+</Tip>
+
+## Request and response format
+
+All requests and responses use **JSON**. Set the `Content-Type` header to `application/json` on requests with a body.
+
+### Response envelope
+
+Every response is wrapped in a standard envelope:
+
+```json
+{
+  "success": true,
+  "data": {},
+  "message": "optional message string"
+}
+```
+
+<ResponseField name="success" type="boolean" required>
+  `true` when the request succeeded, `false` when it failed.
+</ResponseField>
+
+<ResponseField name="data" type="any">
+  The response payload. Type varies by endpoint. Omitted on error responses.
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Human-readable message. Always present on error responses; occasionally present on success.
+</ResponseField>
+
+## Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/products` | List all products |
+| `GET` | `/api/products/:id` | Get a product by UUID |
+| `GET` | `/api/payments/acceptance-token` | Get Wompi acceptance token |
+| `POST` | `/api/transactions` | Process a payment |
+| `GET` | `/api/transactions/:id` | Get a transaction by UUID |
+| `GET` | `/api/transactions/:id/status` | Get current transaction status |
+| `GET` | `/api/deliveries/transaction/:transactionId` | Get delivery for a transaction |
+
+## HTTP status codes
+
+| Code | Meaning |
+|------|---------|
+| `200` | OK — request succeeded |
+| `201` | Created — resource was created (transactions) |
+| `400` | Bad Request — validation error |
+| `402` | Payment Required — payment declined by Wompi |
+| `404` | Not Found — resource does not exist |
+| `500` | Internal Server Error |
+| `502` | Bad Gateway — Wompi is unreachable |
+
+## Error responses
+
+When a request fails, the response body always has the following shape:
+
+```json
+{
+  "success": false,
+  "message": "A description of the error"
+}
+```
+
+## Input validation
+
+All incoming request bodies are validated globally using NestJS `ValidationPipe` with the following settings:
+
+| Setting | Value | Effect |
+|---------|-------|--------|
+| `whitelist` | `true` | Strips properties not declared in the DTO |
+| `forbidNonWhitelisted` | `true` | Returns 400 if unknown properties are present |
+| `transform` | `true` | Coerces incoming values to declared TypeScript types |
+
+## CORS
+
+Cross-origin requests are permitted from the origin configured in the `FRONTEND_URL` environment variable (default: `http://localhost:5173`).

@@ -1,0 +1,174 @@
+---
+title: "Backend architecture"
+description: "NestJS backend with Clean Architecture, DDD modules, and TypeORM"
+---
+
+The backend is a NestJS 11 REST API written in TypeScript. It applies Clean Architecture across five DDD modules, each with strict separation between domain, application, and infrastructure layers. All business logic flows through use cases that return `Result<T, E>`; no exceptions are thrown from controllers.
+
+## Framework and runtime
+
+| Component | Technology |
+|-----------|------------|
+| Framework | NestJS 11 |
+| Language | TypeScript |
+| ORM | TypeORM (`synchronize: true`) |
+| Database | PostgreSQL 14 |
+| Validation | class-validator + class-transformer |
+| API docs | Swagger / OpenAPI at `/api/docs` |
+| Default port | `3001` |
+
+## Module structure
+
+Each of the five modules (`products`, `customers`, `transactions`, `payments`, `deliveries`) follows this layout:
+
+```
+modules/<feature>/
+├── domain/
+│   ├── entities/        # Pure business objects — no ORM decorators
+│   └── ports/           # Interfaces that define external contracts
+├── application/
+│   └── use-cases/       # Business logic; return Result<T, E>
+└── infrastructure/
+    ├── adapters/         # TypeORM entities + repository implementations
+    ├── dto/              # DTOs with class-validator and @ApiProperty
+    └── *.controller.ts   # REST controllers
+```
+
+The dependency rule flows in one direction only:
+
+```
+infrastructure  →  application  →  domain
+```
+
+Domain objects have no knowledge of NestJS, TypeORM, or HTTP.
+
+## Use cases
+
+| Module | Class | Description |
+|--------|-------|-------------|
+| `products` | `GetProductsUseCase` | Lists all products from the database |
+| `products` | `GetProductByIdUseCase` | Fetches a single product by UUID; returns `NotFoundError` if absent |
+| `customers` | `CreateCustomerUseCase` | Finds an existing customer by email or creates a new one |
+| `payments` | `GetAcceptanceTokenUseCase` | Proxies the Wompi acceptance token endpoint |
+| `transactions` | `ProcessPaymentUseCase` | Orchestrates the complete payment flow (see below) |
+| `transactions` | `GetTransactionStatusUseCase` | Queries the current transaction status from Wompi |
+
+## ProcessPaymentUseCase
+
+`POST /api/transactions` runs the following steps in sequence:
+
+<Steps>
+  <Step title="Verify product and stock">
+    Fetches the product by UUID. Returns `NotFoundError` (404) if the product does not exist or `ValidationError` (400) if `stock` is zero.
+  </Step>
+  <Step title="Find or create customer">
+    Delegates to `CreateCustomerUseCase`, which looks up the customer by email and creates a new record only if none exists.
+  </Step>
+  <Step title="Calculate total">
+    Computes the charge amount:
+
+    ```
+    total = product.priceInCents + BASE_FEE_IN_CENTS + DELIVERY_FEE_IN_CENTS
+    ```
+
+    Both fee values are read from environment variables (`BASE_FEE_IN_CENTS` defaults to 300 000, `DELIVERY_FEE_IN_CENTS` defaults to 200 000).
+  </Step>
+  <Step title="Create PENDING transaction">
+    Inserts a transaction row with `status = PENDING` and a unique reference in the format `TXN-{timestamp}-{random}`.
+  </Step>
+  <Step title="Call WompiAdapter">
+    Calls the Wompi charge endpoint via `WompiAdapter`, passing the `cardToken`, `acceptanceToken`, total amount, and an integrity hash:
+
+    ```
+    SHA256(reference + amount + "COP" + PAYMENT_INTEGRITY_KEY)
+    ```
+  </Step>
+  <Step title="Update transaction status">
+    Updates the transaction row in the database with the status returned by Wompi (`APPROVED`, `DECLINED`, `ERROR`, or `VOIDED`) and stores the `gateway_transaction_id`.
+  </Step>
+  <Step title="Post-approval side effects">
+    If the status is `APPROVED`:
+    - Creates a delivery record linked to the transaction and customer.
+    - Decrements product stock using `GREATEST(stock - 1, 0)` to prevent negative values under concurrent requests.
+  </Step>
+  <Step title="Return result">
+    Returns the full transaction detail via `Result.ok(transaction)`, or the corresponding domain error via `Result.fail(error)`.
+  </Step>
+</Steps>
+
+## Result\<T, E\> pattern
+
+All use cases return `Result<T, E>` from `src/shared/result.ts`. Controllers check `result.isFailure` and write the HTTP response manually:
+
+```typescript
+if (result.isFailure) {
+  return res.status(404).json({ success: false, message: result.error.message });
+}
+return res.status(200).json({ success: true, data: result.value });
+```
+
+`Result` exposes three properties:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `isSuccess` | `boolean` | `true` when the operation succeeded |
+| `isFailure` | `boolean` | `true` when the operation failed |
+| `value` | `T` | The success value; throws if accessed on a failure |
+| `error` | `E` | The error value; throws if accessed on a success |
+
+<Warning>
+  Accessing `.value` on a failed `Result` or `.error` on a successful `Result` throws an `Error` at runtime. Always check `isFailure` (or `isSuccess`) first.
+</Warning>
+
+## Injection token convention
+
+Ports are registered in NestJS modules with string tokens. Use cases receive the implementation through `@Inject`:
+
+```typescript
+// In the NestJS module:
+{ provide: 'PRODUCT_REPOSITORY', useClass: ProductTypeOrmRepository }
+
+// In the use case:
+constructor(@Inject('PRODUCT_REPOSITORY') private repo: ProductRepositoryPort) {}
+```
+
+Token naming convention:
+
+| Port type | Token format | Example |
+|-----------|-------------|--------|
+| Database repository | `'<ENTITY>_REPOSITORY'` | `'PRODUCT_REPOSITORY'` |
+| External service | `'<SERVICE>_GATEWAY'` | `'PAYMENT_GATEWAY'` |
+
+## File naming conventions
+
+| Type | Pattern | Example |
+|------|---------|--------|
+| Domain entity | `<feature>.ts` | `product.ts` |
+| TypeORM entity | `<feature>.entity.ts` | `product.entity.ts` |
+| TypeORM repository | `<feature>.typeorm.repository.ts` | `product.typeorm.repository.ts` |
+| Use case file | `<action>-<feature>.use-case.ts` | `get-products.use-case.ts` |
+| Use case class | `<Action><Feature>UseCase` | `GetProductsUseCase` |
+| DTO file | `<action>-<feature>.dto.ts` | `create-transaction.dto.ts` |
+| DTO class | `<Action><Feature>Dto` | `CreateTransactionDto` |
+| Repository port | `<feature>.repository.port.ts` | `product.repository.port.ts` |
+
+## REST endpoints
+
+| Method | Path | Use case |
+|--------|------|----------|
+| `GET` | `/api/products` | `GetProductsUseCase` |
+| `GET` | `/api/products/:id` | `GetProductByIdUseCase` |
+| `GET` | `/api/payments/acceptance-token` | `GetAcceptanceTokenUseCase` |
+| `POST` | `/api/transactions` | `ProcessPaymentUseCase` |
+| `GET` | `/api/transactions/:id` | — (direct DB query) |
+| `GET` | `/api/transactions/:id/status` | `GetTransactionStatusUseCase` |
+| `GET` | `/api/deliveries/transaction/:transactionId` | — (direct DB query) |
+
+<CardGroup cols={2}>
+  <Card title="Architecture overview" icon="building" href="/architecture/overview">
+    System-wide component diagram, security model, and error mapping.
+  </Card>
+  <Card title="Database schema" icon="database" href="/architecture/database">
+    All four entity schemas, relationships, and the product seed.
+  </Card>
+</CardGroup>

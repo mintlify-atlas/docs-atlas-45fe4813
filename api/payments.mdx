@@ -1,0 +1,76 @@
+---
+title: "Payments"
+description: "Endpoint to obtain the Wompi acceptance token required before processing a payment"
+---
+
+## GET /api/payments/acceptance-token
+
+Proxies a request to Wompi and returns the acceptance token required for all transactions. This token represents user acceptance of Wompi's terms and conditions.
+
+<Note>
+  Obtain this token **before** tokenizing the card. It is the first step in the checkout flow and must be passed to `POST /api/transactions` as `acceptanceToken`.
+</Note>
+
+### Checkout flow context
+
+The acceptance token fits into the payment flow as follows:
+
+<Steps>
+  <Step title="Get acceptance token">
+    Call `GET /api/payments/acceptance-token` to retrieve the short-lived Wompi acceptance token.
+  </Step>
+  <Step title="Tokenize the card">
+    Use the Wompi frontend SDK or API to tokenize the customer's card. You will receive a `cardToken`.
+  </Step>
+  <Step title="Submit the transaction">
+    Call `POST /api/transactions` with both the `acceptanceToken` and `cardToken`.
+  </Step>
+</Steps>
+
+### No request parameters
+
+This endpoint does not accept any parameters.
+
+```bash
+curl http://localhost:3001/api/payments/acceptance-token
+```
+
+### Response
+
+**200 — token retrieved**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  <Expandable title="properties">
+    <ResponseField name="acceptanceToken" type="string" required>
+      The Wompi acceptance token. This token is short-lived and should be used immediately.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```json
+{
+  "success": true,
+  "data": {
+    "acceptanceToken": "eyJhbGciOiJIUzI1NiJ9..."
+  }
+}
+```
+
+**502 — Wompi unreachable**
+
+Returned when the upstream Wompi API cannot be reached.
+
+```json
+{
+  "success": false,
+  "message": "No se pudo obtener el token de la pasarela de pago"
+}
+```
+
+<Warning>
+  If you receive a 502, the Wompi API may be temporarily unavailable. Retry after a short delay before surfacing the error to the user.
+</Warning>

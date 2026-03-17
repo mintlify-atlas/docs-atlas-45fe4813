@@ -1,0 +1,85 @@
+---
+title: "Introduction"
+description: "Mi Tienda is a fullstack payment checkout application integrating the Wompi gateway, built with NestJS and React 19."
+---
+
+## What is Mi Tienda?
+
+Mi Tienda is a production-ready, fullstack checkout application that integrates the **Wompi** payment gateway. It lets users browse a product catalog, enter delivery and credit card details, confirm their order, and receive a real-time payment result — all within a secure, four-step flow.
+
+The application is split into two independent services:
+
+- **Backend** — A REST API built with NestJS 11, following Clean Architecture with strict domain/application/infrastructure separation, backed by PostgreSQL 14 via TypeORM.
+- **Frontend** — A single-page application (SPA) built with React 19 and Vite 7, using Redux Toolkit for global state and React Hook Form for validated form handling.
+
+<Note>
+  Card data **never passes through the backend**. The frontend tokenizes the credit card directly with Wompi in the browser and sends only the resulting token to the server. This keeps the application out of PCI scope for raw card data handling.
+</Note>
+
+## Key features
+
+- **4-step checkout flow** — Product selection → card and delivery form → order summary → payment result, navigated entirely within the SPA.
+- **Wompi client-side tokenization** — The browser sends card details directly to Wompi and receives a single-use token; raw card numbers are never transmitted to the backend.
+- **Real-time status polling** — After payment submission, the frontend polls `GET /api/transactions/:id/status` up to 12 times at 2.5-second intervals until the transaction resolves to `APPROVED`, `DECLINED`, or `ERROR`.
+- **Clean Architecture NestJS backend** — Five DDD modules (`products`, `customers`, `transactions`, `payments`, `deliveries`), each with domain entities, application use-cases returning `Result<T, E>`, and infrastructure adapters.
+- **React 19 + Redux SPA** — Checkout state (`currentStep`, `selectedProductId`, `cardToken`, `transactionResult`, and more) is managed in `checkoutSlice` and partially persisted to `localStorage` to survive page reloads.
+- **Luhn card validation** — Card numbers are validated client-side using the Luhn algorithm in `src/utils/card.utils.ts` before tokenization is attempted. Visa and Mastercard brands are detected in real time.
+- **Automatic product seeding** — On first boot, the backend seeds three demo products into an empty database via `src/database/seeds/product.seed.ts`. No manual SQL required.
+- **~99% test coverage** — 125 unit tests across 20 suites cover statements (98.86%), branches (98.80%), functions (92.53%), and lines (98.74%) of business logic.
+
+## Technology stack
+
+| Layer | Technology |
+|-------|------------|
+| Backend | NestJS 11, TypeScript, TypeORM, PostgreSQL 14 |
+| Frontend | React 19, Vite 7, Redux Toolkit 2, React Router 7, React Hook Form 7 |
+| Payments | Wompi (client-side tokenization, server-side processing) |
+| Validation | class-validator (backend), React Hook Form + Luhn algorithm (frontend) |
+| API docs | Swagger / OpenAPI at `/api/docs` |
+
+## Repository structure
+
+The repository contains two top-level directories, each a self-contained service with its own dependencies, environment file, and test suite:
+
+```
+payment-checkout-app/
+├── backend/    # REST API — NestJS · Clean Architecture · PostgreSQL · TypeORM
+└── frontend/   # SPA — React 19 · Redux Toolkit · Vite
+```
+
+Each directory has its own `package.json` and `.env.example`. You start and configure them independently. The frontend communicates with the backend over HTTP using the `VITE_API_URL` environment variable.
+
+## Checkout flow overview
+
+```
+[1] Product selection
+        ↓
+[2] Credit card + delivery form
+        ↓
+[3] Order summary & confirmation
+        ↓
+[4] Card tokenization  (Browser → Wompi directly)
+        ↓
+[5] Payment processing (Frontend → Backend → Wompi)
+        ↓
+[6] Status polling     (up to 12 attempts, 2.5 s interval)
+        ↓
+[7] Result: APPROVED / DECLINED / ERROR
+```
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get the backend and frontend running locally in minutes.
+  </Card>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    Understand the full 4-step checkout process from product selection to result.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/overview">
+    Explore all REST endpoints for products, transactions, payments, and deliveries.
+  </Card>
+  <Card title="Architecture" icon="building" href="/architecture/overview">
+    Deep dive into Clean Architecture, DDD modules, and data flow.
+  </Card>
+</CardGroup>

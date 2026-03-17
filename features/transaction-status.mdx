@@ -1,0 +1,174 @@
+---
+title: "Transaction status"
+description: "Transaction lifecycle states, the status polling mechanism, and how the result page maps each terminal state to a UI outcome."
+---
+
+After a transaction is submitted to Wompi, it may remain in a `PENDING` state while the payment is processed. The frontend polls the backend at regular intervals until the transaction reaches a terminal state, then displays the outcome on the result page.
+
+## Transaction statuses
+
+| Status | Description |
+|--------|-------------|
+| `PENDING` | Transaction has been submitted to Wompi and is awaiting a result. |
+| `APPROVED` | Payment was accepted. Stock is decremented and a delivery record is created. |
+| `DECLINED` | Payment was rejected by the card issuer or Wompi. |
+| `ERROR` | An error occurred during processing (e.g., network failure, invalid token). |
+| `VOIDED` | Transaction was reversed or cancelled after initial processing. |
+
+The terminal states are `APPROVED`, `DECLINED`, `ERROR`, and `VOIDED`. The polling loop exits as soon as any of these is received.
+
+## Status polling
+
+The `pollTransactionStatus` method in `src/services/payment.service.ts` polls until a terminal state is returned or the maximum attempt count is exhausted:
+
+```typescript
+async pollTransactionStatus(
+    transactionId: string,
+    onStatusChange?: (status: string) => void,
+): Promise<string> {
+    const MAX_ATTEMPTS = 12;
+    const DELAY_MS = 2500;
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+
+        try {
+            const response = await api.get(`/transactions/${transactionId}/status`);
+            const { status } = response.data.data;
+
+            if (onStatusChange) onStatusChange(status);
+
+            if (['APPROVED', 'DECLINED', 'ERROR', 'VOIDED'].includes(status)) {
+                return status;
+            }
+        } catch {
+            // Network error — continue retrying
+        }
+    }
+    return 'ERROR';
+}
+```
+
+**Polling behaviour:**
+
+| Parameter | Value | Notes |
+|-----------|-------|-------|
+| `MAX_ATTEMPTS` | 12 | Maximum poll iterations |
+| `DELAY_MS` | 2 500 ms | Wait before each attempt, including the first |
+| Network errors | Silently retried | The `catch` block swallows the error and the loop continues |
+| Timeout fallback | Returns `'ERROR'` | After 12 attempts (~30 seconds) with no terminal status |
+
+<Note>
+  The `onStatusChange` callback is optional. When provided, it is called after each successful poll response so the UI can update a loading indicator or progress message in real time.
+</Note>
+
+## Backend status endpoint
+
+```bash
+GET /api/transactions/:id/status
+```
+
+The controller logic in `transaction.controller.ts` handles the following cases:
+
+1. **Transaction not found** → `404 Not Found`.
+2. **Transaction already in a terminal state** → returns the stored status immediately without calling Wompi.
+3. **Transaction is `PENDING` and has no gateway ID** → returns `{ status: 'PENDING' }` (Wompi has not yet assigned an ID).
+4. **Transaction is `PENDING` with a gateway ID** → calls Wompi via `GetTransactionStatusUseCase` to get the latest status.
+5. If the status returned by Wompi is terminal, the backend updates the local record and — if `APPROVED` — decrements stock and creates the delivery record before responding.
+6. If the Wompi call fails, returns `{ status: 'PENDING' }` to allow the client to retry.
+
+**Response shape:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "transactionId": "b3d1e2f0-...",
+    "status": "APPROVED",
+    "gatewayTransactionId": "113445-1234567-1234567"
+  }
+}
+```
+
+## HTTP status codes
+
+| Code | Meaning | When returned |
+|------|---------|---------------|
+| `200 OK` | Request succeeded | All successful status queries |
+| `402 Payment Required` | Payment was declined | `POST /api/transactions` when Wompi declines |
+| `404 Not Found` | Transaction does not exist | Transaction UUID not found in the database |
+| `500 Internal Server Error` | Unexpected backend error | Unhandled exceptions or database failures |
+| `502 Bad Gateway` | Wompi is unreachable | Wompi API network failure during processing |
+
+## Redux state
+
+The `transactionSlice` (`src/store/slices/transactionSlice.ts`) tracks the current transaction independently from the broader checkout state:
+
+```typescript
+interface TransactionState {
+  id: string | null;
+  reference: string | null;
+  status: TransactionStatus | null; // 'APPROVED' | 'DECLINED' | 'ERROR' | 'PENDING'
+  totalInCents: number | null;
+  loading: boolean;
+  error: string | null;
+}
+```
+
+The `TransactionResult` interface (from `src/types/index.ts`) used by `checkoutSlice.transactionResult` carries additional fields displayed on the result page:
+
+```typescript
+export interface TransactionResult {
+  transactionId: string;
+  reference: string;
+  status: TransactionStatus;
+  totalInCents: number;
+  product: {
+    id: string;
+    name: string;
+  };
+  delivery?: {
+    address: string;
+    city: string;
+  };
+  errorMessage?: string;
+}
+```
+
+## Result page outcomes
+
+`ResultPage` reads `transactionResult` from `checkoutSlice` and renders one of two UI states:
+
+<Tabs>
+  <Tab title="Approved">
+    **Condition:** `transactionResult.status === 'APPROVED'`
+
+    The success UI displays:
+    - Order reference (e.g., `TXN-1718000000000-AB3XY7`)
+    - Product name
+    - Total amount paid
+    - Delivery address and city
+
+    A **Buy again** button dispatches `resetCheckout` and redirects to `/`.
+  </Tab>
+  <Tab title="Declined or Error">
+    **Condition:** `transactionResult.status === 'DECLINED'` or `'ERROR'`
+
+    The failure UI displays:
+    - The `errorMessage` from `transactionResult` if present
+    - A generic fallback message if no error detail is available
+
+    When `paymentFailed(message)` is dispatched (e.g., on a caught exception before a transaction ID is assigned), the slice synthesises a `TransactionResult` with an empty `transactionId` and `DECLINED` status so the result page always has a consistent object to render.
+
+    A **Try again** button dispatches `resetCheckout` and redirects to `/`.
+  </Tab>
+</Tabs>
+
+<CardGroup cols={2}>
+  <Card title="Payment tokenization" icon="lock" href="/features/payment-tokenization">
+    How the card token and acceptance token are obtained before a transaction is created.
+  </Card>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    The full 4-step sequence that leads to the result page.
+  </Card>
+</CardGroup>

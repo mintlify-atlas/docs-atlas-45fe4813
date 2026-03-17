@@ -1,80 +1,148 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Get Mi Tienda running locally in minutes — backend, frontend, and your first test payment"
 ---
 
-## Get started in three steps
+## Prerequisites
 
-Get your documentation site running locally and make your first customization.
+Before you begin, make sure you have:
 
-### Step 1: Set up your local environment
+- **Node.js 18+** — [nodejs.org](https://nodejs.org)
+- **PostgreSQL 14+** — running locally or via Docker
+- **Wompi sandbox credentials** — register at [sandbox.wompi.co](https://sandbox.wompi.co) to get your public key, private key, events key, and integrity key
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Warning>
+  `PAYMENT_PUBLIC_KEY` and `PAYMENT_PRIVATE_KEY` are required to process payments. Without them the app will start but transactions will fail. Get them from your Wompi sandbox account.
+</Warning>
 
-### Step 2: Deploy your changes
+## Setup
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/jhonarodriguez/payment-checkout-app.git
+    cd payment-checkout-app
+    ```
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Set up the backend">
+    Install dependencies and configure environment variables:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash
+    cd backend
+    npm install
+    cp .env.example .env
+    ```
 
-### Step 3: Go live
+    Open `.env` and fill in the required values:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    | Variable | Description | Default |
+    |----------|-------------|---------|
+    | `DB_HOST` | PostgreSQL host | `localhost` |
+    | `DB_PORT` | PostgreSQL port | `5432` |
+    | `DB_USER` | Database username | — |
+    | `DB_PASS` | Database password | — |
+    | `DB_NAME` | Database name | `checkout_db` |
+    | `PAYMENT_PUBLIC_KEY` | Wompi public key | — |
+    | `PAYMENT_PRIVATE_KEY` | Wompi private key | — |
+    | `PAYMENT_EVENTS_KEY` | Wompi events key | — |
+    | `PAYMENT_INTEGRITY_KEY` | Integrity key for SHA256 | — |
+    | `PAYMENT_API_URL` | Wompi API URL | `https://api-sandbox.co.uat.wompi.dev/v1` |
+    | `PORT` | Server port | `3001` |
+    | `FRONTEND_URL` | Allowed CORS origin | `http://localhost:5173` |
+    | `BASE_FEE_IN_CENTS` | Base fee in centavos | `300000` ($3.000 COP) |
+    | `DELIVERY_FEE_IN_CENTS` | Delivery fee in centavos | `200000` ($2.000 COP) |
+
+    Start the backend:
+
+    <CodeGroup>
+    ```bash Development
+    npm run start:dev
+    ```
+    ```bash Production
+    npm run build && npm run start:prod
+    ```
+    </CodeGroup>
+
+    The API will be available at `http://localhost:3001/api`.
+
+    <Tip>
+      Swagger UI is available at `http://localhost:3001/api/docs` — use it to explore and test all endpoints interactively.
+    </Tip>
+  </Step>
+
+  <Step title="Set up the frontend">
+    In a new terminal, install dependencies and configure the frontend:
+
+    ```bash
+    cd frontend
+    npm install
+    cp .env.example .env
+    ```
+
+    Open `.env` and set the required values:
+
+    | Variable | Description | Default |
+    |----------|-------------|---------|
+    | `VITE_API_URL` | Backend API base URL | `http://localhost:3001/api` |
+    | `VITE_PAYMENT_API_URL` | Wompi API URL | `https://api-sandbox.co.uat.wompi.dev/v1` |
+    | `VITE_PAYMENT_PUBLIC_KEY` | Wompi public key (tokenization) | — |
+
+    Start the frontend:
+
+    ```bash
+    npm run dev
+    ```
+
+    The app will be available at `http://localhost:5173`.
+  </Step>
+
+  <Step title="Try a test checkout">
+    Open `http://localhost:5173`. The backend seeds these 3 products automatically on first start:
+
+    | Product | Price | Stock |
+    |---------|-------|-------|
+    | Audífonos Bluetooth Pro | $150.000 COP | 10 |
+    | Teclado Mecánico RGB | $250.000 COP | 5 |
+    | Mouse Inalámbrico Ergonómico | $80.000 COP | 15 |
+
+    1. Select a product
+    2. Fill in the credit card form and delivery address (use a Wompi sandbox test card)
+    3. Review the order summary and confirm
+    4. Watch the real-time status update to APPROVED, DECLINED, or ERROR
+  </Step>
+
+  <Step title="Run the tests">
+    The backend ships with 125 unit tests and ~99% code coverage:
+
+    ```bash
+    npm run test:cov --prefix backend
+    ```
+
+    | Metric | Coverage |
+    |--------|----------|
+    | Statements | 98.86% |
+    | Branches | 98.80% |
+    | Functions | 92.53% |
+    | Lines | 98.74% |
+
+    The HTML coverage report is generated at `backend/coverage/lcov-report/index.html`.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    Understand the full 4-step checkout process
+  </Card>
+  <Card title="Payment tokenization" icon="shield" href="/features/payment-tokenization">
+    How card data is securely tokenized with Wompi
+  </Card>
+  <Card title="Backend configuration" icon="server" href="/configuration/backend-env">
+    Full environment variable reference for the backend
+  </Card>
+  <Card title="API reference" icon="code" href="/api/overview">
+    Explore all REST endpoints
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

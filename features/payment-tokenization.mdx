@@ -1,0 +1,202 @@
+---
+title: "Payment tokenization"
+description: "How Mi Tienda tokenizes credit cards directly with Wompi in the browser so that raw card data never reaches the backend."
+---
+
+Mi Tienda uses **client-side tokenization**: the browser sends card details directly to Wompi and receives a single-use token. Only that token — never the raw card number — is forwarded to the backend for payment processing. This keeps the application out of PCI DSS scope for raw card data handling.
+
+<Note>
+  The card number, CVV, expiry date, and holder name are transmitted exclusively from the user's browser to Wompi. The Mi Tienda backend never sees this data.
+</Note>
+
+## Tokenization flow
+
+<Steps>
+  <Step title="Fetch an acceptance token">
+    The frontend calls the backend proxy endpoint to retrieve a Wompi acceptance token. This token is required by Wompi on every subsequent API call.
+
+    ```bash
+    GET /api/payments/acceptance-token
+    ```
+
+    The backend proxies the request to Wompi using the server-side private key and returns:
+
+    ```json
+    {
+      "success": true,
+      "data": {
+        "acceptanceToken": "eyJhbGciOiJIUzI1NiJ9..."
+      }
+    }
+    ```
+
+    The frontend stores this value by dispatching `setAcceptanceToken(token)` to Redux.
+  </Step>
+
+  <Step title="Tokenize the card directly with Wompi">
+    The frontend calls Wompi's tokenization endpoint **directly from the browser**, bypassing the backend entirely.
+
+    ```typescript
+    // src/services/payment.service.ts
+    async tokenizeCard(cardData: {
+        number: string;
+        holder: string;
+        expiryMonth: string;
+        expiryYear: string;
+        cvv: string;
+    }): Promise<string> {
+        const response = await fetch(`${PAYMENT_API_URL}/tokens/cards`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${PAYMENT_PUBLIC_KEY}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                number: cardData.number.replace(/\s/g, ''),
+                cvc: cardData.cvv,
+                exp_month: cardData.expiryMonth,
+                exp_year: cardData.expiryYear,
+                card_holder: cardData.holder,
+            }),
+        });
+
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            const errorMessage =
+                errorData?.error?.messages?.join(', ') ||
+                errorData?.error?.type ||
+                'Error al procesar la tarjeta';
+            throw new Error(errorMessage);
+        }
+
+        const data = await response.json();
+
+        if (!data?.data?.id) {
+            throw new Error('No se pudo tokenizar la tarjeta');
+        }
+
+        return data.data.id;
+    }
+    ```
+
+    **Request body sent to Wompi:**
+
+    | Field | Source |
+    |-------|--------|
+    | `number` | Card number with spaces stripped |
+    | `cvc` | CVV from the form |
+    | `exp_month` | Two-digit month (e.g., `"07"`) |
+    | `exp_year` | Two-digit year (e.g., `"26"`) |
+    | `card_holder` | Cardholder name |
+
+    **Authorization header:** `Bearer {VITE_PAYMENT_PUBLIC_KEY}`
+
+    On success, Wompi returns a token in `data.data.id`. The frontend stores it by dispatching `setCardToken(token)`.
+  </Step>
+
+  <Step title="Submit the transaction to the backend">
+    With both tokens in hand, the frontend posts to the backend:
+
+    ```bash
+    POST /api/transactions
+    ```
+
+    ```json
+    {
+      "productId": "550e8400-e29b-41d4-a716-446655440000",
+      "customerName": "Juan Pérez",
+      "customerEmail": "juan@example.com",
+      "deliveryAddress": "Calle 123 # 45-67, Apto 201",
+      "deliveryCity": "Bogotá",
+      "deliveryDepartment": "Cundinamarca",
+      "cardToken": "tok_stagtest_5e92...",
+      "acceptanceToken": "eyJhbGciOiJIUzI1NiJ9...",
+      "cardLastFour": "4242"
+    }
+    ```
+
+    The backend then:
+    1. Verifies product existence and stock.
+    2. Looks up or creates the customer by email.
+    3. Calculates the total: `productPrice + BASE_FEE + DELIVERY_FEE`.
+    4. Creates the transaction in `PENDING` state with reference `TXN-{timestamp}-{random}`.
+    5. Calls Wompi with the card token and an SHA-256 integrity hash.
+    6. Updates the transaction status from Wompi's response.
+    7. If `APPROVED`: creates the delivery record and decrements product stock.
+  </Step>
+
+  <Step title="Poll for final status">
+    Because Wompi may return `PENDING` initially, the frontend polls until the transaction resolves.
+
+    ```typescript
+    // src/services/payment.service.ts
+    async pollTransactionStatus(
+        transactionId: string,
+        onStatusChange?: (status: string) => void,
+    ): Promise<string> {
+        const MAX_ATTEMPTS = 12;
+        const DELAY_MS = 2500;
+
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+
+            try {
+                const response = await api.get(`/transactions/${transactionId}/status`);
+                const { status } = response.data.data;
+
+                if (onStatusChange) onStatusChange(status);
+
+                if (['APPROVED', 'DECLINED', 'ERROR', 'VOIDED'].includes(status)) {
+                    return status;
+                }
+            } catch {
+                // Network error — continue retrying
+            }
+        }
+        return 'ERROR';
+    }
+    ```
+
+    The poll waits **2 500 ms before the first attempt** and between each subsequent attempt. Network errors are silently swallowed and the loop continues. After 12 failed attempts (30 seconds total) the function returns `'ERROR'`.
+  </Step>
+</Steps>
+
+## Card brand detection
+
+Brand is detected in real time from the card number prefix as the user types, using logic in `src/utils/card.utils.ts`:
+
+| Brand | Detection rule |
+|-------|----------------|
+| Visa | First digit is `4` |
+| Mastercard | First two digits are `51`–`55`, or first four digits are in the range `2221`–`2720` |
+| Unknown | Neither of the above |
+
+The detected brand is stored in `cardData.brand` (`'visa' | 'mastercard' | 'unknown'`) and used to render the appropriate card logo in the UI.
+
+## Luhn algorithm validation
+
+Before tokenization is attempted, the card number is validated client-side using the Luhn algorithm. This prevents obviously invalid card numbers from reaching Wompi's API.
+
+The Luhn check runs as a React Hook Form validator on the card number field. Only a number that passes both the 16-digit length check and the Luhn check is allowed to proceed.
+
+## Environment variables
+
+| Variable | Required by | Purpose |
+|----------|------------|----------|
+| `VITE_PAYMENT_API_URL` | Frontend | Base URL for direct Wompi API calls (e.g., `https://api-sandbox.co.uat.wompi.dev/v1`) |
+| `VITE_PAYMENT_PUBLIC_KEY` | Frontend | Public key used as the `Authorization` bearer for card tokenization |
+| `PAYMENT_PRIVATE_KEY` | Backend | Server-side key used to submit transactions to Wompi |
+| `PAYMENT_INTEGRITY_KEY` | Backend | Used to generate the SHA-256 integrity hash sent with each transaction |
+
+<Warning>
+  Never expose `PAYMENT_PRIVATE_KEY` or `PAYMENT_INTEGRITY_KEY` to the browser. These are backend-only secrets. Only `VITE_PAYMENT_PUBLIC_KEY` is safe to include in the frontend bundle.
+</Warning>
+
+<CardGroup cols={2}>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    How tokenization fits into the overall 4-step checkout sequence.
+  </Card>
+  <Card title="Transaction status" icon="clock" href="/features/transaction-status">
+    Status polling logic and terminal state handling after payment submission.
+  </Card>
+</CardGroup>

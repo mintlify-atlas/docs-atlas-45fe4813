@@ -1,0 +1,195 @@
+---
+title: "Frontend architecture"
+description: "React 19 SPA with Redux Toolkit, React Router, and Vite"
+---
+
+The frontend is a single-page application built with React 19 and Vite 7. All checkout state is managed in Redux Toolkit; routing is handled by React Router 7. Card tokenization happens directly in the browser against Wompi — card data never reaches the backend.
+
+## Stack
+
+| Library | Version | Role |
+|---------|---------|------|
+| React | 19 | UI rendering |
+| Vite | 7 | Build tool and test runner (Vitest) |
+| Redux Toolkit | 2 | Global state management |
+| React Router | 7 | Client-side routing |
+| React Hook Form | 7 | Form state and validation |
+| Axios | 1 | HTTP client |
+
+## Directory structure
+
+```
+src/
+├── pages/
+│   ├── ProductPage/     # Route /  — product catalog and selection
+│   ├── CheckoutPage/    # Route /checkout — card/delivery form + summary
+│   └── ResultPage/      # Route /result — payment outcome
+├── components/
+│   ├── CreditCardForm/  # Card fields + delivery fields
+│   └── PaymentSummary/  # Price breakdown and confirm button
+├── store/
+│   └── slices/
+│       ├── productSlice.ts      # Product list from backend
+│       ├── checkoutSlice.ts     # Full checkout flow state (steps 1–5)
+│       └── transactionSlice.ts  # Transaction result
+├── services/
+│   ├── api.ts               # Axios instance with VITE_API_URL baseURL
+│   ├── payment.service.ts   # Wompi integration
+│   └── product.service.ts   # Product fetch
+├── utils/
+│   └── card.utils.ts        # Card formatting, brand detection, Luhn validation
+└── types/
+    └── index.ts             # Product, CardData, DeliveryData, TransactionResult, ApiResponse
+```
+
+## Routes
+
+| Route | Component | Steps |
+|-------|-----------|-------|
+| `/` | `ProductPage` | Step 1 |
+| `/checkout` | `CheckoutPage` | Steps 2 and 3 |
+| `/result` | `ResultPage` | Step 4 |
+| `*` | Redirect to `/` | — |
+
+Route navigation is driven by `checkoutSlice.currentStep`. When `currentStep` reaches `5`, the app dispatches `resetCheckout` and redirects to `/`, returning to step 1.
+
+## Redux store
+
+The store is configured in `src/store/index.ts` with three slices and a custom localStorage middleware:
+
+```typescript
+export const store = configureStore({
+  reducer: {
+    products: productReducer,
+    checkout: checkoutReducer,
+    transaction: transactionReducer,
+  },
+  middleware: (getDefaultMiddleware) =>
+    getDefaultMiddleware().concat(localStorageMiddleware),
+});
+```
+
+### productSlice
+
+Manages the product catalog fetched from `GET /api/products`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `items` | `Product[]` | List of products from the backend |
+| `loading` | `boolean` | Fetch in progress |
+| `error` | `string \| null` | Fetch error message |
+
+Actions: `fetchProducts` (async thunk), `decrementProductStock(productId)`.
+
+### checkoutSlice
+
+Centralises all checkout flow state across all four steps.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `currentStep` | `1–5` | Active step in the checkout flow |
+| `selectedProductId` | `string \| null` | UUID of the product the user selected |
+| `cardData` | `CardData \| null` | Full card fields (number, holder, expiry, CVV, brand) |
+| `deliveryData` | `DeliveryData \| null` | Name, email, phone, address, city, department |
+| `cardToken` | `string \| null` | Single-use token returned by Wompi |
+| `acceptanceToken` | `string \| null` | Wompi acceptance token from the backend proxy |
+| `transactionId` | `string \| null` | UUID of the backend transaction record |
+| `transactionResult` | `TransactionResult \| null` | Final payment outcome from the backend |
+| `isProcessing` | `boolean` | Payment submission in progress |
+| `error` | `string \| null` | Error message for display |
+
+Available actions:
+
+| Action | Effect |
+|--------|--------|
+| `selectProduct(id)` | Sets `selectedProductId`, advances to step 2 |
+| `setCardData(data)` | Stores card fields |
+| `setCardToken(token)` | Stores the Wompi card token |
+| `setDeliveryData(data)` | Stores delivery fields |
+| `setAcceptanceToken(token)` | Stores the Wompi acceptance token |
+| `goToSummary()` | Advances to step 3 |
+| `startProcessing()` | Sets `isProcessing = true`, clears `error` |
+| `paymentSuccess(result)` | Stores result, advances to step 4 |
+| `paymentFailed(message)` | Sets `DECLINED` result with message, advances to step 4 |
+| `resetCheckout()` | Clears all state and localStorage keys, returns to initial state |
+
+### transactionSlice
+
+Holds the raw transaction record used for status display.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | `string \| null` | Transaction UUID |
+| `reference` | `string \| null` | Transaction reference (`TXN-{ts}-{rand}`) |
+| `status` | `TransactionStatus \| null` | Current status |
+| `totalInCents` | `number \| null` | Charged amount in centavos |
+| `loading` | `boolean` | Status poll in progress |
+| `error` | `string \| null` | Poll error |
+
+## localStorage persistence
+
+The custom middleware in `src/store/index.ts` writes a subset of checkout state to `localStorage` after every action:
+
+```typescript
+const toPersist = {
+  currentStep: state.checkout.currentStep,
+  selectedProductId: state.checkout.selectedProductId,
+  deliveryData: state.checkout.deliveryData,
+  transactionId: state.checkout.transactionId,
+  transactionResult: state.checkout.transactionResult,
+};
+localStorage.setItem('checkout_progress', JSON.stringify(toPersist));
+```
+
+<Warning>
+  `cardData`, `cardToken`, and `acceptanceToken` are **never** written to `localStorage`. If the persisted `currentStep` is `3` (summary), it is rolled back to `2` on reload because card data cannot be restored.
+</Warning>
+
+## Services
+
+### api.ts
+
+Exports an Axios instance with `baseURL` set from `VITE_API_URL`:
+
+```typescript
+import axios from 'axios';
+export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL });
+```
+
+### payment.service.ts
+
+Handles all Wompi interactions:
+- Fetches the acceptance token from `GET /api/payments/acceptance-token` (backend proxy).
+- Tokenizes card data via `POST {VITE_PAYMENT_API_URL}/tokens/cards` with `Authorization: Bearer {VITE_PAYMENT_PUBLIC_KEY}`.
+- Submits the transaction to `POST /api/transactions`.
+- Polls `GET /api/transactions/:id/status` — up to 12 attempts at 2.5-second intervals — until the status is no longer `PENDING`.
+
+### product.service.ts
+
+Fetches all products from `GET /api/products` and maps the response to the `Product` type.
+
+## card.utils.ts
+
+Provides three utilities used by `CreditCardForm`:
+
+| Function | Description |
+|----------|-------------|
+| Card formatting | Inserts spaces every four digits as the user types (`1234 5678 9012 3456`) |
+| Brand detection | Returns `"visa"` if the number starts with `4`; `"mastercard"` for `51`–`55` or `2221`–`2720` prefixes |
+| Luhn validation | Runs the Luhn algorithm on the raw 16-digit number before tokenization is attempted |
+
+<Tip>
+  Brand detection is evaluated in real time on every keystroke. The detected brand is stored in `cardData.brand` in Redux and used to display the card network logo in the form UI.
+</Tip>
+
+<CardGroup cols={2}>
+  <Card title="Architecture overview" icon="building" href="/architecture/overview">
+    System-wide component diagram, security model, and error mapping.
+  </Card>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    End-to-end user journey through all four checkout steps.
+  </Card>
+  <Card title="Payment tokenization" icon="lock" href="/features/payment-tokenization">
+    How card data is tokenized with Wompi without touching the backend.
+  </Card>
+</CardGroup>

@@ -1,0 +1,91 @@
+---
+title: "Frontend configuration"
+description: "Environment variables and setup for the React frontend"
+---
+
+The frontend is built with Vite. Vite exposes only variables prefixed with `VITE_` to the browser bundle — any variable without this prefix remains server-side only and is never shipped to the client.
+
+Copy `.env.example` to `.env` and fill in the required value before starting the dev server.
+
+## .env.example
+
+```env
+VITE_API_URL=http://localhost:3001/api
+VITE_PAYMENT_API_URL=https://api-sandbox.co.uat.wompi.dev/v1
+VITE_PAYMENT_PUBLIC_KEY=
+```
+
+<Warning>
+  `VITE_PAYMENT_PUBLIC_KEY` is the **only** Wompi key that belongs in the frontend. The private key, events key, and integrity key must remain server-side only and must never be placed in a `VITE_` variable.
+</Warning>
+
+## Variable reference
+
+| Variable | Required | Description | Default |
+|----------|----------|-------------|---------|
+| `VITE_API_URL` | Optional | Backend API base URL used by the Axios instance in `services/api.ts` | `http://localhost:3001/api` |
+| `VITE_PAYMENT_API_URL` | Optional | Wompi API base URL used for direct card tokenization requests | `https://api-sandbox.co.uat.wompi.dev/v1` |
+| `VITE_PAYMENT_PUBLIC_KEY` | **Required** | Wompi public key sent as the `Authorization: Bearer` header when tokenizing a card directly with Wompi | — |
+
+<Note>
+  Vite replaces `import.meta.env.VITE_*` references at build time. If you add a new variable after starting the dev server, restart the server for it to take effect.
+</Note>
+
+## Starting the frontend
+
+<Steps>
+  <Step title="Install dependencies">
+    ```bash
+    npm install
+    ```
+  </Step>
+
+  <Step title="Create and populate your .env file">
+    ```bash
+    cp .env.example .env
+    ```
+
+    Set `VITE_PAYMENT_PUBLIC_KEY` to the public key from your Wompi sandbox account.
+
+    <Tip>
+      In production, set `VITE_API_URL` to the URL of your deployed backend, for example `https://api.example.com/api`.
+    </Tip>
+  </Step>
+
+  <Step title="Run the development server">
+    ```bash
+    npm run dev
+    ```
+
+    The app is available at `http://localhost:5173` with hot module replacement (HMR) enabled.
+  </Step>
+</Steps>
+
+## Available commands
+
+<CodeGroup>
+
+```bash Development
+npm run dev
+```
+
+```bash Production build
+npm run build
+```
+
+```bash Preview production build
+npm run preview
+```
+
+```bash Lint
+npm run lint
+```
+
+</CodeGroup>
+
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Starts the Vite dev server at `http://localhost:5173` with HMR |
+| `npm run build` | Runs the TypeScript compiler check and produces an optimized production bundle |
+| `npm run preview` | Serves the production build locally for pre-deployment verification |
+| `npm run lint` | Runs ESLint across all source files |

@@ -1,0 +1,135 @@
+---
+title: "Backend configuration"
+description: "Environment variables and setup for the NestJS backend"
+---
+
+The backend reads all configuration from environment variables at startup. Copy `.env.example` to `.env` and fill in the required values before running the server.
+
+## .env.example
+
+```env
+DB_HOST=localhost
+DB_PORT=5432
+DB_USER=
+DB_PASS=
+DB_NAME=checkout_db
+
+PAYMENT_PUBLIC_KEY=
+PAYMENT_PRIVATE_KEY=
+PAYMENT_EVENTS_KEY=
+PAYMENT_INTEGRITY_KEY=
+PAYMENT_API_URL=https://api-sandbox.co.uat.wompi.dev/v1
+
+PORT=3001
+FRONTEND_URL=http://localhost:5173
+
+BASE_FEE_IN_CENTS=300000
+DELIVERY_FEE_IN_CENTS=200000
+```
+
+<Warning>
+  Never commit real credentials to source control. Keep your `.env` file in `.gitignore` and rotate any keys that are accidentally exposed.
+</Warning>
+
+## Variable reference
+
+### Database
+
+| Variable | Required | Description | Default |
+|----------|----------|-------------|---------|
+| `DB_HOST` | Optional | PostgreSQL host | `localhost` |
+| `DB_PORT` | Optional | PostgreSQL port | `5432` |
+| `DB_USER` | **Required** | Database username | — |
+| `DB_PASS` | **Required** | Database password | — |
+| `DB_NAME` | Optional | Database name | `checkout_db` |
+
+### Payment / Wompi
+
+| Variable | Required | Description | Default |
+|----------|----------|-------------|---------|
+| `PAYMENT_PUBLIC_KEY` | **Required** | Wompi public key, used for client-side tokenization proxy | — |
+| `PAYMENT_PRIVATE_KEY` | **Required** | Wompi private key, used for server-side payment processing | — |
+| `PAYMENT_EVENTS_KEY` | **Required** | Wompi events key, required to validate webhook signatures | — |
+| `PAYMENT_INTEGRITY_KEY` | **Required** | Integrity key for the SHA-256 hash sent with each transaction | — |
+| `PAYMENT_API_URL` | Optional | Wompi API base URL | `https://api-sandbox.co.uat.wompi.dev/v1` |
+
+The integrity hash is computed as:
+
+```typescript
+SHA256(reference + amount + "COP" + integrityKey)
+```
+
+Wompi verifies this hash on every transaction to prevent tampering with the amount or reference.
+
+### Server
+
+| Variable | Required | Description | Default |
+|----------|----------|-------------|---------|
+| `PORT` | Optional | HTTP server port | `3001` |
+| `FRONTEND_URL` | Optional | Allowed CORS origin(s) | `http://localhost:5173` |
+| `BASE_FEE_IN_CENTS` | Optional | Base fee charged per transaction | `300000` |
+| `DELIVERY_FEE_IN_CENTS` | Optional | Delivery fee charged per order | `200000` |
+
+<Info>
+  All monetary values are stored and transmitted in **centavos (cents)**. `BASE_FEE_IN_CENTS=300000` equals $3.000 COP, and `DELIVERY_FEE_IN_CENTS=200000` equals $2.000 COP. All variables and database columns follow the `_in_cents` suffix convention.
+</Info>
+
+## CORS configuration
+
+`FRONTEND_URL` controls which origins the backend accepts cross-origin requests from. You can supply a comma-separated list of origins for environments where multiple hosts need access:
+
+```env
+FRONTEND_URL=https://app.example.com,https://staging.example.com
+```
+
+`http://localhost:5173` is always added to the allowed list regardless of the value of `FRONTEND_URL`, so local frontend development works without any extra configuration. The logic in `src/main.ts` is:
+
+```typescript
+origin: (origin, callback) => {
+  const allowed = (process.env.FRONTEND_URL || '').split(',');
+  allowed.push('http://localhost:5173');
+  if (!origin || allowed.includes(origin)) {
+    callback(null, true);
+  } else {
+    callback(new Error('Not allowed by CORS'));
+  }
+},
+```
+
+## Starting the backend
+
+<Steps>
+  <Step title="Install dependencies">
+    ```bash
+    npm install
+    ```
+  </Step>
+
+  <Step title="Create and populate your .env file">
+    ```bash
+    cp .env.example .env
+    ```
+
+    Open `.env` and fill in all **Required** variables listed above.
+  </Step>
+
+  <Step title="Start the server">
+    <CodeGroup>
+
+    ```bash Development (watch mode)
+    npm run start:dev
+    ```
+
+    ```bash Production
+    npm run build && npm run start:prod
+    ```
+
+    </CodeGroup>
+
+    The API is available at `http://localhost:3001/api` (or the port set by `PORT`).
+
+    <Tip>
+      Swagger UI is served automatically at `http://localhost:3001/api/docs`. Use it to explore and test all endpoints without any additional tooling.
+    </Tip>
+  </Step>
+</Steps>

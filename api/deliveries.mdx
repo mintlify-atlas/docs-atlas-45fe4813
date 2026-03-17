@@ -1,0 +1,88 @@
+---
+title: "Deliveries"
+description: "Endpoint to retrieve the delivery associated with a transaction"
+---
+
+## GET /api/deliveries/transaction/:transactionId
+
+Returns the delivery record created for an approved transaction.
+
+<Note>
+  A delivery record is only created when a transaction has reached `APPROVED` status. If the transaction was declined, errored, or does not exist, this endpoint returns 404.
+</Note>
+
+### Path parameters
+
+<ParamField path="transactionId" type="string" required>
+  UUID of the transaction whose delivery you want to retrieve.
+</ParamField>
+
+```bash
+curl http://localhost:3001/api/deliveries/transaction/a1b2c3d4-e5f6-7890-abcd-ef1234567890
+```
+
+### Response
+
+**200 — delivery found**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  <Expandable title="properties">
+    <ResponseField name="id" type="string" required>
+      UUID of the delivery record.
+    </ResponseField>
+    <ResponseField name="transactionId" type="string" required>
+      UUID of the associated transaction.
+    </ResponseField>
+    <ResponseField name="customerId" type="string" required>
+      UUID of the customer who placed the order.
+    </ResponseField>
+    <ResponseField name="address" type="string" required>
+      Delivery street address.
+    </ResponseField>
+    <ResponseField name="city" type="string" required>
+      Delivery city.
+    </ResponseField>
+    <ResponseField name="department" type="string" required>
+      Delivery department (state/province).
+    </ResponseField>
+    <ResponseField name="status" type="string" required>
+      Current delivery status. One of `PENDING`, `SHIPPED`, or `DELIVERED`.
+    </ResponseField>
+    <ResponseField name="createdAt" type="string" required>
+      ISO 8601 timestamp of when the delivery record was created.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Example response**
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "d4e5f6a7-b8c9-0123-def4-567890abcdef",
+    "transactionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "customerId": "f0e1d2c3-b4a5-6789-0abc-def123456789",
+    "address": "Calle 123 # 45-67, Apto 201",
+    "city": "Bogotá",
+    "department": "Cundinamarca",
+    "status": "PENDING",
+    "createdAt": "2024-01-15T10:30:00.000Z"
+  }
+}
+```
+
+**404 — delivery not found**
+
+Returned when either the transaction does not exist or the payment was not approved.
+
+```json
+{
+  "success": false,
+  "message": "Entrega no encontrada para esta transacción"
+}
+```

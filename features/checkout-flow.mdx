@@ -1,0 +1,155 @@
+---
+title: "Checkout flow"
+description: "A walkthrough of the 4-step checkout process: product selection, card and delivery details, order summary, and payment result."
+---
+
+The checkout flow is a single-page application experience that moves the user through four discrete steps, all controlled by `checkoutSlice.currentStep` in Redux. The step value drives both the active route and which UI panels are visible inside a route.
+
+<Steps>
+  <Step title="Product selection">
+    **Route:** `/` — rendered by `ProductPage`
+
+    The user sees a product catalog fetched from `GET /api/products`. Each card shows the product name, description, image, formatted price, and current stock. Selecting a product dispatches `selectProduct(productId)`, which sets `selectedProductId` in Redux and advances `currentStep` to `2`, navigating the user to `/checkout`.
+
+    Products with zero stock are displayed but cannot be selected.
+  </Step>
+
+  <Step title="Credit card and delivery form">
+    **Route:** `/checkout`, step 2 — rendered by `CheckoutPage` with the `CreditCardForm` component
+
+    The form is split into two sections: card details and delivery data. Both are managed by React Hook Form with inline validation.
+
+    **Card fields**
+
+    | Field | Validation rules |
+    |-------|------------------|
+    | Card number | Required · 16 digits · Luhn algorithm |
+    | Card holder | Required · minimum 3 characters |
+    | Expiry (MM/AA) | Required · format `^\d{2}/\d{2}$` · month 1–12 · year ≥ 2024 |
+    | CVV | Required · 3–4 digits |
+
+    **Delivery fields**
+
+    | Field | Validation rules |
+    |-------|------------------|
+    | Full name | Required · minimum 3 characters |
+    | Email | Required · valid email format |
+    | Phone | Optional · 7–10 digits if provided |
+    | Address | Required · minimum 5 characters |
+    | City | Required |
+    | Department | Required |
+
+    <Note>
+      Card brand detection runs in real time as the user types: **Visa** is detected when the number starts with `4`; **Mastercard** when it starts with `51`–`55` or falls in the `2221`–`2720` range. The detected brand updates `cardData.brand` in Redux.
+    </Note>
+
+    Submitting the form dispatches `setCardData`, `setDeliveryData`, and `goToSummary`, advancing `currentStep` to `3`.
+  </Step>
+
+  <Step title="Order summary and confirmation">
+    **Route:** `/checkout`, step 3 — rendered by `CheckoutPage` with the `PaymentSummary` component
+
+    The summary shows a price breakdown before the user confirms payment:
+
+    | Line item | Value |
+    |-----------|-------|
+    | Product price | `product.priceInCents / 100` (COP) |
+    | Base fee | $3.000 COP (`BASE_FEE_IN_CENTS` = 300 000 centavos) |
+    | Delivery fee | $2.000 COP (`DELIVERY_FEE_IN_CENTS` = 200 000 centavos) |
+    | **Total** | **Product + base fee + delivery fee** |
+
+    Confirming triggers the tokenization and payment flow:
+
+    1. Dispatches `startProcessing` (sets `isProcessing = true`, clears `error`).
+    2. Fetches an `acceptanceToken` from `GET /api/payments/acceptance-token`.
+    3. Tokenizes the card directly with Wompi (`POST {VITE_PAYMENT_API_URL}/tokens/cards`).
+    4. Submits the transaction to the backend (`POST /api/transactions`).
+    5. Polls for status until resolved.
+    6. Dispatches `paymentSuccess(result)` or `paymentFailed(message)`, both of which advance `currentStep` to `4`.
+  </Step>
+
+  <Step title="Result">
+    **Route:** `/result` — rendered by `ResultPage`
+
+    The page reads `transactionResult` from Redux and displays one of three outcomes:
+
+    - **APPROVED** — success UI with order reference, product name, and delivery address.
+    - **DECLINED** — failure UI with a decline message.
+    - **ERROR** — failure UI with an error message.
+
+    A **Start over** button dispatches `resetCheckout`, which clears both Redux state and the `localStorage` keys `checkout_progress` and `checkout_form_draft`, then redirects to `/`.
+  </Step>
+</Steps>
+
+## Redux state shape
+
+All checkout state lives in `checkoutSlice` (`src/store/slices/checkoutSlice.ts`):
+
+```typescript
+interface CheckoutState {
+  currentStep: 1 | 2 | 3 | 4 | 5; // 5 signals reset → redirect to /
+  selectedProductId: string | null;
+  cardData: CardData | null;
+  deliveryData: DeliveryData | null;
+  cardToken: string | null;         // Single-use Wompi token
+  acceptanceToken: string | null;   // Wompi acceptance token
+  transactionId: string | null;
+  transactionResult: TransactionResult | null;
+  isProcessing: boolean;
+  error: string | null;
+}
+```
+
+### Available actions
+
+| Action | Effect |
+|--------|--------|
+| `selectProduct(id)` | Sets `selectedProductId`, advances to step 2 |
+| `setCardData(data)` | Stores card fields in state |
+| `setCardToken(token)` | Stores the Wompi card token |
+| `setDeliveryData(data)` | Stores delivery fields in state |
+| `setAcceptanceToken(token)` | Stores the Wompi acceptance token |
+| `goToSummary()` | Advances to step 3 |
+| `startProcessing()` | Sets `isProcessing = true`, clears `error` |
+| `paymentSuccess(result)` | Stores result, advances to step 4 |
+| `paymentFailed(message)` | Sets error result with `DECLINED` status, advances to step 4 |
+| `resetCheckout()` | Clears all state and localStorage, returns to initial state |
+
+## localStorage persistence
+
+The slice hydrates from `localStorage` on startup so that a browser reload does not lose progress mid-checkout.
+
+```typescript
+// Key written on state changes
+localStorage.setItem('checkout_progress', JSON.stringify({
+  currentStep,
+  selectedProductId,
+  deliveryData,
+  transactionId,
+  transactionResult,
+}));
+```
+
+<Warning>
+  Sensitive fields — `cardData`, `cardToken`, and `acceptanceToken` — are **never** written to `localStorage`. Only non-sensitive progress fields are persisted.
+</Warning>
+
+If the persisted `currentStep` is `3` (summary), it is rolled back to `2` (form) on reload, because card data is not persisted and the form must be re-filled.
+
+## Route map
+
+| Route | Component | Steps |
+|-------|-----------|-------|
+| `/` | `ProductPage` | Step 1 |
+| `/checkout` | `CheckoutPage` | Steps 2 and 3 |
+| `/result` | `ResultPage` | Step 4 |
+| `*` | Redirect to `/` | — |
+
+<CardGroup cols={2}>
+  <Card title="Payment tokenization" icon="lock" href="/features/payment-tokenization">
+    How card data is tokenized with Wompi and never sent to the backend.
+  </Card>
+  <Card title="Transaction status" icon="clock" href="/features/transaction-status">
+    Status polling, terminal states, and the result page outcome logic.
+  </Card>
+</CardGroup>

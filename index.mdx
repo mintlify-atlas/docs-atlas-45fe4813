@@ -1,97 +1,78 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Mi Tienda — Payment Checkout App"
+description: "A full-stack payment checkout application with Wompi integration, built with NestJS and React 19."
 ---
 
-## Setting up
+# Mi Tienda — Payment Checkout App
 
-Get your documentation site up and running in minutes.
+A complete, production-ready payment checkout application integrating the **Wompi** payment gateway. Users can browse products, enter delivery and credit card details, and receive real-time payment results — all in a secure, four-step flow.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get the app running locally in minutes with backend and frontend setup
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Checkout Flow" icon="cart-shopping" href="/features/checkout-flow">
+    Understand the full 4-step checkout process from product to result
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Explore all REST endpoints for products, transactions, and deliveries
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Architecture" icon="building" href="/architecture/overview">
+    Deep dive into Clean Architecture, DDD modules, and data flow
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What is Mi Tienda?
 
-Everything you need to create world-class documentation.
+Mi Tienda is a fullstack checkout application that demonstrates a secure, end-to-end payment flow:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+- **Product catalog** — Browse and select from available products with stock tracking
+- **Secure tokenization** — Credit card data is tokenized directly with Wompi in the browser; raw card numbers never reach your backend
+- **Real-time status** — Poll transaction status until it resolves to APPROVED, DECLINED, or ERROR
+- **Clean architecture** — NestJS backend with strict domain/application/infrastructure separation and ~99% test coverage
 
-## Need inspiration?
+## Technology stack
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+| Layer | Technology |
+|-------|------------|
+| Backend | NestJS 11, TypeScript, TypeORM, PostgreSQL 14 |
+| Frontend | React 19, Vite 7, Redux Toolkit 2, React Router 7, React Hook Form 7 |
+| Payments | Wompi (client-side tokenization, server-side processing) |
+| Validation | class-validator (backend), React Hook Form + Luhn algorithm (frontend) |
+| API docs | Swagger / OpenAPI at `/api/docs` |
+
+## Checkout flow overview
+
+```
+[1] Product selection
+        ↓
+[2] Credit card + delivery form
+        ↓
+[3] Order summary & confirmation
+        ↓
+[4] Card tokenization (Browser → Wompi directly)
+        ↓
+[5] Payment processing (Frontend → Backend → Wompi)
+        ↓
+[6] Status polling (up to 12 attempts, 2.5s interval)
+        ↓
+[7] Result: APPROVED / DECLINED / ERROR
+```
+
+<Note>
+  Card data **never passes through your backend**. The frontend tokenizes directly with Wompi and sends only the resulting token to the server. This keeps you out of PCI scope for card data handling.
+</Note>
+
+## Get started
+
+<Steps>
+  <Step title="Set up the backend">
+    Install dependencies, configure your `.env`, and start the NestJS API server. See [Backend configuration](/configuration/backend-env).
+  </Step>
+  <Step title="Set up the frontend">
+    Install dependencies, add your Wompi public key, and start the React dev server. See [Frontend configuration](/configuration/frontend-env).
+  </Step>
+  <Step title="Try the checkout flow">
+    Open `http://localhost:5173`, select a product, and complete a test payment using Wompi sandbox credentials.
+  </Step>
+</Steps>

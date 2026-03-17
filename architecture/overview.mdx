@@ -1,0 +1,141 @@
+---
+title: "Architecture overview"
+description: "High-level architecture of the Mi Tienda payment checkout application"
+---
+
+Mi Tienda is composed of two independent services — a React SPA and a NestJS REST API — backed by PostgreSQL and integrated with Wompi as the external payment gateway. The two services communicate over HTTP; card data never crosses the backend boundary.
+
+## System components
+
+```
+┌─────────────────────────────────────────────────────┐
+│  Browser (React 19 SPA)                             │
+│                                                     │
+│  1. Card details ──► POST /tokens/cards ──► Wompi  │
+│  2. cardToken ──────► POST /api/transactions        │
+│                             │                       │
+└─────────────────────────────┼───────────────────────┘
+                              │
+                ┌─────────────▼────────────┐
+                │  NestJS REST API (:3001) │
+                │  /api/*                  │
+                │                          │
+                │  ── PostgreSQL 14 ──►    │
+                │  ── Wompi API ────────►  │
+                └──────────────────────────┘
+```
+
+<Note>
+  Card data is tokenized **in the browser** directly against Wompi. The backend receives only the resulting single-use token. Raw card numbers are never transmitted to or stored by the backend.
+</Note>
+
+## Security model
+
+The tokenization boundary is the core security property of the system:
+
+1. The browser calls `POST {VITE_PAYMENT_API_URL}/tokens/cards` with the full card number, holder, expiry, and CVV — authenticated with the **public** Wompi key.
+2. Wompi returns a single-use `cardToken`.
+3. The frontend sends only `cardToken`, `acceptanceToken`, delivery data, and `cardLastFour` to `POST /api/transactions`.
+4. The backend calls Wompi's charge endpoint using the **private** key, which never leaves the server.
+
+This design keeps Mi Tienda out of PCI scope for raw card data handling.
+
+## Backend: Clean Architecture layers
+
+Each NestJS module enforces a strict dependency rule — outer layers depend on inner layers, never the reverse:
+
+```
+infrastructure  →  application  →  domain
+```
+
+| Layer | Contents | Depends on |
+|-------|----------|------------|
+| **domain** | Entities, repository ports (interfaces) | Nothing |
+| **application** | Use cases, `Result<T,E>` | domain |
+| **infrastructure** | TypeORM adapters, controllers, DTOs | application + domain |
+
+### Module structure
+
+Every module follows the same directory layout:
+
+```
+modules/<feature>/
+├── domain/
+│   ├── entities/        # Pure business objects (no ORM decorators)
+│   └── ports/           # Interfaces defining external contracts
+├── application/
+│   └── use-cases/       # Business logic; return Result<T, E>
+└── infrastructure/
+    ├── adapters/         # TypeORM entities + repository implementations
+    ├── dto/              # DTOs with class-validator and @ApiProperty
+    └── *.controller.ts   # REST controllers
+```
+
+## Modules
+
+| Module | Responsibility |
+|--------|---------------|
+| `products` | Product catalog — list and lookup |
+| `customers` | Customer identity — find-or-create by email |
+| `transactions` | Payment orchestration and status tracking |
+| `payments` | Wompi acceptance token proxy |
+| `deliveries` | Delivery record creation and lookup |
+
+## Result\<T, E\> pattern
+
+All use cases return a `Result<T, E>` from `src/shared/result.ts`. Controllers check `result.isFailure` and map errors to HTTP status codes manually. No exceptions are thrown from controllers.
+
+```typescript
+if (result.isFailure) {
+  return res.status(404).json({ success: false, message: result.error.message });
+}
+return res.status(200).json({ success: true, data: result.value });
+```
+
+### Domain errors
+
+| Error class | HTTP status | When used |
+|-------------|-------------|----------|
+| `NotFoundError` | `404` | Entity not found by ID |
+| `ValidationError` | `400` | Business rule violation |
+
+## Injection token convention
+
+Ports (interfaces) are bound to implementations using string tokens, not class references. This keeps use cases independent of infrastructure:
+
+```typescript
+// In the module:
+{ provide: 'PRODUCT_REPOSITORY', useClass: ProductTypeOrmRepository }
+
+// In the use case constructor:
+constructor(@Inject('PRODUCT_REPOSITORY') private repo: ProductRepositoryPort) {}
+```
+
+Convention: `'<ENTITY>_REPOSITORY'` for database ports, `'PAYMENT_GATEWAY'` for external service ports.
+
+## HTTP status codes
+
+| Code | Meaning in Mi Tienda |
+|------|---------------------|
+| `200` | Successful read or query |
+| `201` | Resource created |
+| `400` | Validation error (malformed input or business rule violation) |
+| `402` | Payment declined by Wompi |
+| `404` | Entity not found |
+| `500` | Unexpected server error |
+| `502` | Wompi API unreachable |
+
+<CardGroup cols={2}>
+  <Card title="Backend architecture" icon="server" href="/architecture/backend">
+    NestJS modules, use cases, and the complete payment flow.
+  </Card>
+  <Card title="Frontend architecture" icon="browser" href="/architecture/frontend">
+    React SPA structure, Redux slices, and Wompi tokenization.
+  </Card>
+  <Card title="Database schema" icon="database" href="/architecture/database">
+    PostgreSQL entities, relationships, and seed data.
+  </Card>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    End-to-end user journey from product selection to payment result.
+  </Card>
+</CardGroup>

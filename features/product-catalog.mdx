@@ -1,0 +1,169 @@
+---
+title: "Product catalog"
+description: "How products are stored, seeded, served from the backend, and displayed in the frontend product selection step."
+---
+
+The product catalog is the entry point to every checkout. The frontend fetches all available products from the backend on mount and renders them as selectable cards. Selecting a product stores its ID in Redux and advances the user to the checkout form.
+
+## Product data model
+
+### Frontend interface
+
+The `Product` interface (`src/types/index.ts`) defines the shape of a product as received from the API:
+
+```typescript
+export interface Product {
+  id: string;          // UUID
+  name: string;
+  description: string;
+  priceInCents: number;   // e.g. 15000000 centavos = $150.000 COP
+  formattedPrice: string; // e.g. "COP 150.000"
+  imageUrl: string;
+  stockUnits: number;
+  hasStock: boolean;
+}
+```
+
+<Note>
+  All monetary values are stored and transmitted in **centavos (COP)**. The naming convention uses the `_in_cents` suffix on every monetary field (e.g., `priceInCents`, `totalInCents`, `baseFeeInCents`). To convert to pesos, divide by 100.
+</Note>
+
+### Backend entity
+
+The `products` table is defined in `product.entity.ts`:
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | Primary key, auto-generated |
+| `name` | varchar(255) | |
+| `description` | text | Nullable |
+| `price_in_cents` | integer | Price in centavos COP |
+| `image_url` | varchar(500) | Nullable |
+| `stock` | integer | Default 0 |
+| `created_at` / `updated_at` | timestamp | Auto-managed |
+
+### Domain entity
+
+The `Product` domain class (`src/modules/products/domain/entities/product.ts`) provides two computed methods:
+
+```typescript
+export class Product {
+  constructor(
+    public readonly id: string,
+    public readonly name: string,
+    public readonly description: string,
+    public readonly priceInCents: number,
+    public readonly imageUrl: string,
+    public readonly stockUnits: number,
+    public readonly createdAt: Date,
+  ) {}
+
+  hasStock(): boolean {
+    return this.stockUnits > 0;
+  }
+
+  formattedPrice(): string {
+    return new Intl.NumberFormat('es-CO', {
+      style: 'currency',
+      currency: 'COP',
+      currencyDisplay: 'code',
+      minimumFractionDigits: 0,
+    }).format(this.priceInCents / 100);
+  }
+}
+```
+
+## Seeded products
+
+On first startup, `src/database/seeds/product.seed.ts` inserts three products if the table is empty. No manual SQL is required.
+
+| Product | Price | Stock |
+|---------|-------|-------|
+| Audífonos Bluetooth Pro | $150.000 COP (15 000 000 centavos) | 10 |
+| Teclado Mecánico RGB | $250.000 COP (25 000 000 centavos) | 5 |
+| Mouse Inalámbrico Ergonómico | $80.000 COP (8 000 000 centavos) | 15 |
+
+## API endpoints
+
+```bash
+# List all products
+GET /api/products
+
+# Get a single product by UUID
+GET /api/products/:id
+```
+
+**Response format** (`GET /api/products`):
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "Audífonos Bluetooth Pro",
+      "description": "...",
+      "priceInCents": 15000000,
+      "formattedPrice": "COP 150.000",
+      "imageUrl": "https://...",
+      "stockUnits": 10,
+      "hasStock": true
+    }
+  ]
+}
+```
+
+## Frontend Redux integration
+
+Products are managed in `productSlice` (`src/store/slices/productSlice.ts`):
+
+```typescript
+interface ProductState {
+  items: Product[];    // All products returned by the API
+  loading: boolean;
+  error: string | null;
+}
+```
+
+`ProductPage` dispatches the `fetchProducts` async thunk on mount, which calls `GET /api/products` via `productService.getAll()`. The thunk handles three lifecycle states:
+
+| State | Redux update |
+|-------|--------------|
+| `pending` | `loading = true`, `error = null` |
+| `fulfilled` | `loading = false`, `items = payload` |
+| `rejected` | `loading = false`, `error = message` |
+
+When a payment is approved, the `decrementProductStock(productId)` action updates the local stock count immediately without requiring a re-fetch:
+
+```typescript
+decrementProductStock: (state, action: PayloadAction<string>) => {
+  const product = state.items.find((p) => p.id === action.payload);
+  if (product && product.stockUnits > 0) {
+    product.stockUnits -= 1;
+    product.hasStock = product.stockUnits > 0;
+  }
+}
+```
+
+## Stock management
+
+Stock is decremented on the backend when a transaction reaches `APPROVED` status. The `decrementStock` repository method uses a `GREATEST()` SQL expression to prevent the stock from going below zero, guarding against race conditions under concurrent load:
+
+```sql
+UPDATE products
+SET stock = GREATEST(stock - 1, 0)
+WHERE id = $1
+```
+
+<Warning>
+  Products with zero stock are shown in the catalog but cannot be selected. The **Add to cart** or selection action is disabled when `hasStock` is `false`.
+</Warning>
+
+<CardGroup cols={2}>
+  <Card title="Checkout flow" icon="cart-shopping" href="/features/checkout-flow">
+    How a product selection triggers the full checkout sequence.
+  </Card>
+  <Card title="API reference — Products" icon="code" href="/api/products">
+    Full endpoint documentation for `/api/products`.
+  </Card>
+</CardGroup>

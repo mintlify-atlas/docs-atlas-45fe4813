@@ -1,0 +1,153 @@
+---
+title: "Database schema"
+description: "PostgreSQL schema managed with TypeORM — entities, relationships, and seed data"
+---
+
+The backend uses PostgreSQL 14 with TypeORM. The schema is synchronised automatically at startup (`synchronize: true`); there are no migration files. Four entities cover the full data model: products, customers, transactions, and deliveries.
+
+<Note>
+  All monetary values are stored and transmitted in **centavos (COP)** — Colombian peso cents. Every monetary column uses the `_in_cents` suffix to make this explicit.
+</Note>
+
+## Entity relationship
+
+```
+products
+  └── transactions (product_id FK)
+          └── deliveries (transaction_id FK)
+
+customers
+  ├── transactions (customer_id FK)
+  └── deliveries (customer_id FK)
+```
+
+## products
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | Primary key, auto-generated |
+| `name` | varchar(255) | |
+| `description` | text | Nullable |
+| `price_in_cents` | integer | Price in centavos COP |
+| `image_url` | varchar(500) | Nullable |
+| `stock` | integer | Default `0` |
+| `created_at` | timestamp | Auto-set on insert |
+| `updated_at` | timestamp | Auto-set on insert and update |
+
+## customers
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | Primary key, auto-generated |
+| `full_name` | varchar(255) | |
+| `email` | varchar(255) | Unique — used as the idempotency key for find-or-create |
+| `phone` | varchar(50) | Nullable |
+| `created_at` | timestamp | Auto-set on insert |
+
+## transactions
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | Primary key, auto-generated |
+| `reference` | varchar(100) | Unique; format `TXN-{timestamp}-{random}` |
+| `customer_id` | UUID | Foreign key → `customers.id` |
+| `product_id` | UUID | Foreign key → `products.id` |
+| `product_amount_in_cents` | integer | Product price at time of purchase |
+| `base_fee_in_cents` | integer | Base fee charged |
+| `delivery_fee_in_cents` | integer | Delivery fee charged |
+| `total_in_cents` | integer | Sum of the three amounts above |
+| `status` | enum | `PENDING` \| `APPROVED` \| `DECLINED` \| `ERROR` \| `VOIDED` |
+| `gateway_transaction_id` | varchar(255) | Nullable; Wompi's own transaction ID |
+| `card_last_four` | varchar(4) | Nullable; last four digits of the card |
+| `delivery_address` | varchar(500) | |
+| `delivery_city` | varchar(255) | |
+| `delivery_department` | varchar(255) | |
+| `created_at` | timestamp | Auto-set on insert |
+| `updated_at` | timestamp | Auto-set on insert and update |
+
+### Transaction status lifecycle
+
+```
+PENDING  ──►  APPROVED
+         ──►  DECLINED
+         ──►  ERROR
+         ──►  VOIDED
+```
+
+A transaction is created as `PENDING` and updated once Wompi responds. Terminal states (`APPROVED`, `DECLINED`, `ERROR`, `VOIDED`) are never modified again.
+
+## deliveries
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | Primary key, auto-generated |
+| `transaction_id` | UUID | Foreign key → `transactions.id` |
+| `customer_id` | UUID | Foreign key → `customers.id` |
+| `address` | varchar(500) | |
+| `city` | varchar(255) | |
+| `department` | varchar(255) | |
+| `status` | enum | `PENDING` \| `SHIPPED` \| `DELIVERED` |
+| `created_at` | timestamp | Auto-set on insert |
+
+<Note>
+  A delivery record is created only when a transaction reaches `APPROVED` status. `DECLINED`, `ERROR`, and `VOIDED` transactions have no associated delivery.
+</Note>
+
+## TypeORM configuration
+
+The connection is configured in `src/app.module.ts` via `TypeOrmModule.forRootAsync`:
+
+```typescript
+TypeOrmModule.forRootAsync({
+  imports: [ConfigModule],
+  useFactory: (configService: ConfigService) => ({
+    type: 'postgres',
+    host: configService.get<string>('DB_HOST'),
+    port: configService.get<number>('DB_PORT'),
+    username: configService.get<string>('DB_USER'),
+    password: configService.get<string>('DB_PASS'),
+    database: configService.get<string>('DB_NAME'),
+    entities: [__dirname + '/**/*.entity{.ts,.js}'],
+    synchronize: true,
+    logging: process.env.NODE_ENV !== 'production',
+  }),
+  inject: [ConfigService],
+})
+```
+
+<Warning>
+  `synchronize: true` drops and recreates columns to match your entity definitions on every restart. Do not use this setting in a production database that contains data you cannot afford to lose. Use TypeORM migrations instead.
+</Warning>
+
+## Seed data
+
+On startup, `src/database/seeds/product.seed.ts` checks whether the `products` table is empty. If it is, it inserts three demo products:
+
+| Product | Price | Stock |
+|---------|-------|-------|
+| Audífonos Bluetooth Pro | $150.000 COP (15 000 000 centavos) | 10 |
+| Teclado Mecánico RGB | $250.000 COP (25 000 000 centavos) | 5 |
+| Mouse Inalámbrico Ergonómico | $80.000 COP (8 000 000 centavos) | 15 |
+
+The seed runs once and is idempotent — it does nothing if any products already exist.
+
+## Race condition handling
+
+When a transaction is approved, stock is decremented using a `GREATEST` guard to prevent the value from going negative under concurrent checkouts:
+
+```sql
+UPDATE products
+SET stock = GREATEST(stock - 1, 0)
+WHERE id = $1;
+```
+
+This ensures that even if two requests approve simultaneously for the last item, the stock column never drops below zero.
+
+<CardGroup cols={2}>
+  <Card title="Backend architecture" icon="server" href="/architecture/backend">
+    Use cases, the payment flow, and TypeORM repository adapters.
+  </Card>
+  <Card title="Architecture overview" icon="building" href="/architecture/overview">
+    System-wide component diagram and Clean Architecture layers.
+  </Card>
+</CardGroup>

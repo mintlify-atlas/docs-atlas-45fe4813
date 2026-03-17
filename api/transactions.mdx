@@ -1,0 +1,245 @@
+---
+title: "Transactions"
+description: "Endpoints for processing payments and querying transaction status"
+---
+
+## POST /api/transactions
+
+Orchestrates the complete payment flow (`ProcessPaymentUseCase`). Creates a transaction, charges the card via Wompi, and — if approved — creates the delivery record and decrements product stock.
+
+### Payment flow
+
+<Steps>
+  <Step title="Verify product">
+    Confirms the product exists and has available stock.
+  </Step>
+  <Step title="Find or create customer">
+    Looks up an existing customer by email, or creates a new one.
+  </Step>
+  <Step title="Calculate total">
+    Computes `priceInCents + BASE_FEE_IN_CENTS + DELIVERY_FEE_IN_CENTS`.
+  </Step>
+  <Step title="Create pending transaction">
+    Persists a transaction with status `PENDING` and reference `TXN-{timestamp}-{random}`.
+  </Step>
+  <Step title="Charge via Wompi">
+    Calls the Wompi API with an integrity hash: `SHA256(reference + amount + "COP" + integrityKey)`.
+  </Step>
+  <Step title="Update transaction status">
+    Updates the transaction record with the status returned by Wompi.
+  </Step>
+  <Step title="Post-approval actions">
+    If the status is `APPROVED`: creates a delivery record and decrements product stock using `GREATEST()` to prevent race conditions.
+  </Step>
+  <Step title="Return result">
+    Returns the transaction details or the appropriate error.
+  </Step>
+</Steps>
+
+### Request body
+
+<ParamField body="productId" type="string" required>
+  UUID of the product to purchase.
+</ParamField>
+
+<ParamField body="customerName" type="string" required>
+  Customer's full name. Minimum 3 characters.
+</ParamField>
+
+<ParamField body="customerEmail" type="string" required>
+  Customer's email address. Used as the unique customer identifier.
+</ParamField>
+
+<ParamField body="deliveryAddress" type="string" required>
+  Delivery street address.
+</ParamField>
+
+<ParamField body="deliveryCity" type="string" required>
+  Delivery city.
+</ParamField>
+
+<ParamField body="deliveryDepartment" type="string" required>
+  Delivery department (state/province).
+</ParamField>
+
+<ParamField body="cardToken" type="string" required>
+  Card token obtained from Wompi's tokenization API.
+</ParamField>
+
+<ParamField body="acceptanceToken" type="string" required>
+  Acceptance token from `GET /api/payments/acceptance-token`.
+</ParamField>
+
+<ParamField body="cardLastFour" type="string" required>
+  Last four digits of the card, for display purposes only.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3001/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "productId": "550e8400-e29b-41d4-a716-446655440000",
+    "customerName": "Juan Pérez",
+    "customerEmail": "juan@example.com",
+    "deliveryAddress": "Calle 123 # 45-67, Apto 201",
+    "deliveryCity": "Bogotá",
+    "deliveryDepartment": "Cundinamarca",
+    "cardToken": "tok_stagtest_5e92...",
+    "acceptanceToken": "eyJhbGciOiJIUzI1NiJ9...",
+    "cardLastFour": "4242"
+  }'
+```
+
+### Response
+
+**201 — transaction created and processed**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  <Expandable title="properties">
+    <ResponseField name="transactionId" type="string" required>
+      UUID of the created transaction.
+    </ResponseField>
+    <ResponseField name="reference" type="string" required>
+      Unique payment reference in the format `TXN-{timestamp}-{random}`.
+    </ResponseField>
+    <ResponseField name="status" type="string" required>
+      Final transaction status. One of `APPROVED`, `DECLINED`, `ERROR`, or `PENDING`.
+    </ResponseField>
+    <ResponseField name="totalInCents" type="number" required>
+      Total amount charged in Colombian peso cents.
+    </ResponseField>
+    <ResponseField name="product" type="object" required>
+      <Expandable title="properties">
+        <ResponseField name="id" type="string" required>
+          UUID of the purchased product.
+        </ResponseField>
+        <ResponseField name="name" type="string" required>
+          Name of the purchased product.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="delivery" type="object">
+      Present only when status is `APPROVED`.
+      <Expandable title="properties">
+        <ResponseField name="address" type="string">
+          Delivery street address.
+        </ResponseField>
+        <ResponseField name="city" type="string">
+          Delivery city.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Error responses**
+
+| Status | Condition |
+|--------|----------|
+| `400` | Validation error — missing or invalid fields |
+| `402` | Payment declined by Wompi |
+| `404` | Product not found or out of stock |
+| `500` | Internal server error |
+| `502` | Wompi is unreachable |
+
+---
+
+## GET /api/transactions/:id
+
+Returns the full transaction record for a given UUID.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the transaction.
+</ParamField>
+
+```bash
+curl http://localhost:3001/api/transactions/a1b2c3d4-e5f6-7890-abcd-ef1234567890
+```
+
+### Response
+
+**200 — transaction found**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  Full transaction entity including related customer and product records.
+</ResponseField>
+
+**404 — transaction not found**
+
+```json
+{
+  "success": false,
+  "message": "Transacción no encontrada"
+}
+```
+
+---
+
+## GET /api/transactions/:id/status
+
+Returns the current status of a transaction. Use this endpoint to poll for status changes after submitting a payment.
+
+<Note>
+  The frontend polls this endpoint with a maximum of **12 attempts** at **2.5 second intervals** until the status is no longer `PENDING`.
+</Note>
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the transaction.
+</ParamField>
+
+```bash
+curl http://localhost:3001/api/transactions/a1b2c3d4-e5f6-7890-abcd-ef1234567890/status
+```
+
+### Response
+
+**200 — status returned**
+
+<ResponseField name="success" type="boolean" required>
+  `true`
+</ResponseField>
+
+<ResponseField name="data" type="object" required>
+  <Expandable title="properties">
+    <ResponseField name="transactionId" type="string" required>
+      UUID of the transaction.
+    </ResponseField>
+    <ResponseField name="status" type="string" required>
+      Current status. One of `PENDING`, `APPROVED`, `DECLINED`, `ERROR`, or `VOIDED`.
+    </ResponseField>
+    <ResponseField name="gatewayTransactionId" type="string">
+      Wompi's internal transaction ID. Present only when a final status has been reached.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```json
+{
+  "success": true,
+  "data": {
+    "transactionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "status": "APPROVED"
+  }
+}
+```
+
+**404 — transaction not found**
+
+```json
+{
+  "success": false,
+  "message": "Transacción no encontrada"
+}
+```
